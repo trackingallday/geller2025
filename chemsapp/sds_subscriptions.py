@@ -134,7 +134,8 @@ def _message(subscription, subject, body):
         'Subject': subject,
         'TextBody': body,
         'ReplyTo': settings.EMAIL_ADMIN,
-        'Headers': [{'Name': 'List-Unsubscribe', 'Value': f'<{link}>'}],
+        # postmarker wants a dict here. It makes the Name/Value list itself.
+        'Headers': {'List-Unsubscribe': f'<{link}>'},
     }
 
 
@@ -142,11 +143,16 @@ def send_confirmation(subscription):
     """Send the confirmation email. A failure goes to the log only."""
     try:
         postmark = PostmarkClient(server_token=settings.POSTMARK_SERVER_API_TOKEN)
-        postmark.emails.send_batch(_message(
+        responses = postmark.emails.send_batch(_message(
             subscription, f'SDS updates for {subscription.product.name}',
             confirmation_body(subscription)))
     except Exception as exc:  # Postmark raises many kinds of errors.
         logger.error('SDS subscription confirmation to %s failed: %s', subscription.email, exc)
+        return
+    for response in responses:
+        if response.get('ErrorCode', 0) != 0:
+            logger.error('SDS subscription confirmation to %s refused: %s',
+                         subscription.email, response.get('Message'))
 
 
 def notify_subscribers(document_id):

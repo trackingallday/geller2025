@@ -217,3 +217,33 @@ class SubscriptionApiTests(TestCase):
         response = self.client.delete(url, **self.auth)
         self.assertEqual(response.status_code, 200)
         self.assertFalse(SdsSubscription.objects.filter(pk=self.kim_one.pk).exists())
+
+
+class PostmarkFormatTests(TestCase):
+    """Build the messages with the real postmarker code. Only the HTTP call is fake."""
+
+    def setUp(self):
+        self.product = make_product(sdsSheet='documents/sds-old.pdf')
+        self.row = SdsSubscription.objects.create(
+            product=self.product, name='Kim', email='kim@cafe.test', company='c', phone='1',
+            address='a', business_type='Cafe', distributor='d')
+
+    @mock.patch('postmarker.core.PostmarkClient._call')
+    def test_confirmation_reaches_the_postmark_api(self, call):
+        from chemsapp.sds_subscriptions import send_confirmation
+        call.return_value = [{'ErrorCode': 0, 'To': 'kim@cafe.test'}]
+        with self.assertNoLogs('chemsapp.sds_subscriptions', level='ERROR'):
+            send_confirmation(self.row)
+        payload = call.call_args.args[3]
+        self.assertEqual(payload[0]['To'], 'kim@cafe.test')
+        self.assertEqual(payload[0]['Headers'][0]['Name'], 'List-Unsubscribe')
+        self.assertIn(str(self.row.token), payload[0]['Headers'][0]['Value'])
+
+    @mock.patch('postmarker.core.PostmarkClient._call')
+    def test_new_sds_email_reaches_the_postmark_api(self, call):
+        from chemsapp.sds_subscriptions import notify_subscribers
+        call.return_value = [{'ErrorCode': 0, 'To': 'kim@cafe.test'}]
+        document = ProductDocument.objects.get(product=self.product, kind='sds')
+        self.assertEqual(notify_subscribers(document.pk), 1)
+        self.row.refresh_from_db()
+        self.assertEqual(self.row.sent_count, 1)
