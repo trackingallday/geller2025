@@ -28,6 +28,8 @@ class MoveProductsTests(TestCase):
         self.geller = Product.objects.create(name='Multisan', brand='Geller', productCode='MULTISAN05')
         self.kept = Product.objects.create(name='Detergent Hand Pump', brand='Equipment', productCode='HP30')
         self.test_row = Product.objects.create(name='NEW PRODUCSK', brand='asfasfd', productCode='asdfasf')
+        self.strips = Product.objects.create(
+            name='Hydrion Quat Test Strips', brand='HYDRION', productCode='HYDRIONQUAT', public=True)
         # Kemsol Cumulus exists in the competitor data: a merge.
         self.kemsol = CompetitorBrand.objects.create(name='Kemsol')
         self.existing = CompetitorProduct.objects.create(
@@ -53,12 +55,12 @@ class MoveProductsTests(TestCase):
     def test_plan_changes_nothing(self):
         plan = mover.plan()
         self.assertEqual(plan['move'], 2)
-        self.assertEqual(plan['public'], 0)
+        self.assertEqual([r['name'] for r in plan['public_kept']], ['Hydrion Quat Test Strips'])
         self.assertEqual((plan['merge'], plan['new']), (1, 1))
         self.assertEqual(plan['new_brands'], ['Caskade'])
         self.assertEqual(plan['geller_match_links_cleared'], 1)
         self.assertEqual([r['name'] for r in plan['delete_test_rows']], ['NEW PRODUCSK'])
-        self.assertEqual(Product.objects.count(), 5)
+        self.assertEqual(Product.objects.count(), 6)
 
     def test_backup_has_rows_and_files(self):
         buffer = io.BytesIO()
@@ -79,7 +81,7 @@ class MoveProductsTests(TestCase):
         self.assertEqual(report['brands_created'], ['Caskade'])
         self.assertEqual(report['products_deleted'], 2)
         self.assertEqual(report['test_rows_deleted'], 1)
-        self.assertEqual(set(Product.objects.values_list('brand', flat=True)), {'Geller', 'Equipment'})
+        self.assertEqual(set(Product.objects.values_list('brand', flat=True)), {'Geller', 'Equipment', 'HYDRION'})
 
         self.existing.refresh_from_db()
         self.assertEqual(self.existing.format, 'Liquid')  # a value is not changed
@@ -119,7 +121,7 @@ class MoveProductsTests(TestCase):
         self.assertEqual(self.client.get(url, **auth).json()['data']['move'], 2)
         r = self.client.post(url, data={}, content_type='application/json', **auth)
         self.assertEqual(r.status_code, 400)
-        self.assertEqual(Product.objects.count(), 5)
+        self.assertEqual(Product.objects.count(), 6)
         r = self.client.post(url, data={'confirm': 'MOVE'}, content_type='application/json', **auth)
         self.assertEqual(r.json()['data']['created'], 1)
 

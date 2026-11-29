@@ -3,6 +3,7 @@
 The client asked for this on 2026-11-29. The rules:
 
 - The products of the brands in ``KEEP_BRANDS`` stay where they are.
+- A public product stays where it is (for example the Hydrion test strips).
 - The products of the brands in ``DELETE_BRANDS`` are test rows. They are deleted.
 - All other products move. A product moves into the competitor product with
   the same brand and name, if there is one. Then an empty field on one side
@@ -51,7 +52,13 @@ PRODUCT_DOC_KIND = {ProductDocument.SDS: CompetitorDocument.SDS,
 
 def products_to_move():
     return (Product.objects.exclude(brand__in=KEEP_BRANDS | DELETE_BRANDS)
-            .exclude(brand__isnull=True).order_by('brand', 'name', 'pk'))
+            .exclude(brand__isnull=True).exclude(public=True).order_by('brand', 'name', 'pk'))
+
+
+def public_kept():
+    """The public non-Geller products. They stay, so they are not in products_to_move."""
+    return (Product.objects.exclude(brand__in=KEEP_BRANDS | DELETE_BRANDS)
+            .exclude(brand__isnull=True).filter(public=True).order_by('brand', 'name', 'pk'))
 
 
 def products_to_delete():
@@ -133,7 +140,7 @@ def plan():
     deleted = list(products_to_delete().values('id', 'brand', 'name'))
     return {
         'move': len(products), 'merge': merge, 'new': new,
-        'public': sum(1 for p in products if p.public),
+        'public_kept': list(public_kept().values('id', 'brand', 'name')),
         'new_brands': sorted({_text(p.brand) for p in products
                               if not CompetitorBrand.objects.filter(name__iexact=_text(p.brand)).exists()}),
         'documents': sum(r['documents'] for r in rows),
