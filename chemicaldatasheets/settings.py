@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     'quotes',
     'tickets',
     'ai',
+    'competitors',
     'corsheaders',
     'import_export',
     'ckeditor',
