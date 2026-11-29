@@ -66,6 +66,8 @@ def main(argv=None):
     by_brand = Counter((p['brand'], p['action']) for p in plan['products'])
     print(f"Plan: move {plan['move']} ({plan['merge']} merge, {plan['new']} new), "
           f"{plan['documents']} documents, new brands {plan['new_brands']}")
+    if plan['public']:
+        print(f"  CAUTION: {plan['public']} of these products are public.")
     print(f"  Geller match links cleared: {plan['geller_match_links_cleared']}, "
           f"step-up links cleared: {plan['geller_step_up_links_cleared']}")
     print(f"  Test rows deleted: {plan['delete_test_rows']}. Kept brands: {plan['keep_brands']}")

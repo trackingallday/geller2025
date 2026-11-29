@@ -53,6 +53,7 @@ class MoveProductsTests(TestCase):
     def test_plan_changes_nothing(self):
         plan = mover.plan()
         self.assertEqual(plan['move'], 2)
+        self.assertEqual(plan['public'], 0)
         self.assertEqual((plan['merge'], plan['new']), (1, 1))
         self.assertEqual(plan['new_brands'], ['Caskade'])
         self.assertEqual(plan['geller_match_links_cleared'], 1)

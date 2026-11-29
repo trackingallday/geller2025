@@ -133,6 +133,7 @@ def plan():
     deleted = list(products_to_delete().values('id', 'brand', 'name'))
     return {
         'move': len(products), 'merge': merge, 'new': new,
+        'public': sum(1 for p in products if p.public),
         'new_brands': sorted({_text(p.brand) for p in products
                               if not CompetitorBrand.objects.filter(name__iexact=_text(p.brand)).exists()}),
         'documents': sum(r['documents'] for r in rows),
