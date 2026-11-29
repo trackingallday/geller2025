@@ -29,14 +29,18 @@ Data folder: `~/Documents/GitHub/geller-files-competitor-data/Competitors`
    - The image name on the server is `os.path.basename(data['image'])`. The view calls `downscale_image` on the saved image.
    - `resolve_geller` matches `geller_match_text` and `geller_step_up_text` to `Product.name` (iexact, then `norm`, then `norm` without the brand prefix).
    - `GET /competitors/api/import/status/` gives `counts`, plus `documents` and `images` as lists of keys `"brand|product name|file_name"`.
-4. NEXT: `competitors/importer/upload.py`.
-   - No Django import. Use `requests` only. Flags: `--base-url`, `--username`, `--password` (or env), `--limit N`, `--brand X`, `--manifest` (default `competitors/importer/out/manifest.json`), `--source` (the data folder).
-   - Get a token from `POST /get_auth_token/` (JSON body `username`, `password`).
-   - Call the status endpoint once. For each product, send a file only if its key `brand|name|file_name` is not in the status list. Always send `data`.
-   - Retry 3 times on a 5xx response or a connection error. Append each result to `competitors/importer/out/upload_log.csv`.
-   - Write a few tests with a mocked `requests.Session` (the key logic and the skip logic).
-   - Then a full run on the local `geller1` database (start the server with `--settings=chemicaldatasheets.settings_dev`, user `uitest`). A second run must write zero files.
-5. Ask the user before the push and the production upload.
+4. DONE: `competitors/importer/upload.py` and 8 script tests (32 in the app, all pass).
+   - Run: `COMPETITORS_USERNAME=... COMPETITORS_PASSWORD=... .venv/bin/python -m competitors.importer.upload --base-url URL [--brand X] [--limit N]`
+   - The log is `competitors/importer/out/upload_log.csv` (the script appends to it).
+   - Local full run on `geller1`: 184 brands, 3,486 products, 2,900 SDS, 1,705 PI, 2,093 images. 0 failed. Time 2 min 10 s.
+   - The second full run wrote 0 files (6,698 skipped).
+   - Full suite: 589 tests, only the 3 known browser errors.
+   - The admin list, the admin change page and one PDF URL give HTTP 200.
+   - `geller_match` resolved for 1,287 of 2,777 rows on the local DB. Production product names can give a different number.
+   - Nothing is committed yet.
+5. NEXT: commit steps 1-4. Ask the user before the push (a push is a production deploy, and it runs `migrate`).
+6. After the deploy, ask the user. Then do a production test with `--base-url https://admin.geller.co.nz --brand "Advance Clean"`, then the full run. Use a production staff account (not `uitest`).
+   - Look at the unresolved `geller_match` rows on production after the run.
 
 ## Facts for the next steps
 - The master sheet: `Competitor Product Categorisation - 2026-11-23 v31.xlsx`, sheet `Competitor Products` (3,713 rows). The headers are on row 1. The brand fields come from the sheet `Brand Positioning Map`.

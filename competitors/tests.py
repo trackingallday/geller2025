@@ -197,3 +197,99 @@ class ImportApiTests(TestCase):
             'brands': 1, 'products': 1, 'sds': 1, 'pi': 1, 'images': 1})
         self.assertIn('Advance Clean|Advance Odour Out|a.pdf', body['documents'])
         self.assertEqual(body['images'], ['Advance Clean|Advance Odour Out|c.jpg'])
+
+
+class UploadScriptTests(SimpleTestCase):
+    """The upload script, with a mocked ``requests.Session``."""
+
+    entry = {
+        'brand': 'Acme', 'name': 'Acme Foam',
+        'image': 'Acme/Images/Acme - Acme Foam.jpg',
+        'sds': {'path': 'Acme/SDS/a.pdf', 'file_name': 'a.pdf'},
+        'pi': [{'path': 'Acme/PI/p0.pdf', 'file_name': 'p0.pdf'},
+               {'path': 'Acme/PI/p1.pdf', 'file_name': 'p1.pdf'}],
+    }
+
+    def response(self, code, body=None):
+        from unittest import mock
+        r = mock.Mock(status_code=code)
+        r.json.return_value = body or {}
+        return r
+
+    def test_status_key_matches_the_view(self):
+        from competitors import views
+        from competitors.importer import upload
+        self.assertEqual(upload.status_key('A', 'B', 'c.pdf'), views.status_key('A', 'B', 'c.pdf'))
+
+    def test_files_to_send_skips_files_on_server(self):
+        from competitors.importer.upload import files_to_send
+        self.assertEqual([f for f, _ in files_to_send(self.entry, set())],
+                         ['image', 'sds', 'pi_0', 'pi_1'])
+        on_server = {'Acme|Acme Foam|Acme - Acme Foam.jpg', 'Acme|Acme Foam|p0.pdf'}
+        self.assertEqual(files_to_send(self.entry, on_server),
+                         [('sds', 'Acme/SDS/a.pdf'), ('pi_1', 'Acme/PI/p1.pdf')])
+
+    def test_files_to_send_key_uses_the_product(self):
+        from competitors.importer.upload import files_to_send
+        # The same file on another product does not count.
+        on_server = {'Acme|Other|a.pdf'}
+        self.assertIn(('sds', 'Acme/SDS/a.pdf'), files_to_send(self.entry, on_server))
+
+    def test_retry_on_5xx_then_success(self):
+        from unittest import mock
+        from competitors.importer.upload import request_with_retry
+        session = mock.Mock()
+        session.request.side_effect = [self.response(502), self.response(200)]
+        r = request_with_retry(session, 'GET', 'http://x/', wait=0)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(session.request.call_count, 2)
+
+    def test_retry_gives_up_after_three(self):
+        from unittest import mock
+        import requests
+        from competitors.importer.upload import request_with_retry
+        session = mock.Mock()
+        session.request.side_effect = requests.ConnectionError('down')
+        with self.assertRaises(RuntimeError):
+            request_with_retry(session, 'GET', 'http://x/', wait=0)
+        self.assertEqual(session.request.call_count, 3)
+
+    def test_no_retry_on_4xx(self):
+        from unittest import mock
+        from competitors.importer.upload import request_with_retry
+        session = mock.Mock()
+        session.request.return_value = self.response(400)
+        self.assertEqual(request_with_retry(session, 'GET', 'http://x/', wait=0).status_code, 400)
+        self.assertEqual(session.request.call_count, 1)
+
+    def test_upload_entry_sends_data_and_only_new_files(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from competitors.importer.upload import upload_entry
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp)
+            for rel in ['Acme/SDS/a.pdf', 'Acme/PI/p1.pdf']:
+                (source / rel).parent.mkdir(parents=True, exist_ok=True)
+                (source / rel).write_bytes(b'x')
+            sent_files = {}
+
+            def fake_request(method, url, **kwargs):
+                sent_files.update({k: v[0] for k, v in kwargs['files'].items()})
+                self.assertEqual(json.loads(kwargs['data']['data'])['name'], 'Acme Foam')
+                return self.response(200, {'ok': True, 'files': {}})
+
+            session = mock.Mock()
+            session.request.side_effect = fake_request
+            on_server = {'Acme|Acme Foam|Acme - Acme Foam.jpg', 'Acme|Acme Foam|p0.pdf'}
+            code, _, sent = upload_entry(session, 'http://x', source, self.entry, on_server)
+        self.assertEqual(code, 200)
+        self.assertEqual(sent, ['sds', 'pi_1'])
+        self.assertEqual(sent_files, {'sds': 'a.pdf', 'pi_1': 'p1.pdf'})
+
+    def test_select_entries(self):
+        from competitors.importer.upload import select_entries
+        rows = [{'brand': 'A'}, {'brand': 'b'}, {'brand': 'B'}]
+        self.assertEqual(len(select_entries(rows, brand='B')), 2)
+        self.assertEqual(len(select_entries(rows, limit=1)), 1)
