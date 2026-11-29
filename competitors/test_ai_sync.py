@@ -104,6 +104,14 @@ class CompetitorAiSyncTests(TestCase):
         response = self.client.post(self.url(), **self.auth)
         self.assertEqual(response.status_code, 502)
 
+    @mock.patch('competitors.ai_sync.requests.post')
+    def test_endpoint_ai_refuses(self, post):
+        refused = mock.Mock(status_code=401)
+        post.return_value.raise_for_status.side_effect = requests.HTTPError(response=refused)
+        response = self.client.post(self.url(), **self.auth)
+        self.assertEqual(response.status_code, 502)
+        self.assertIn('HTTP 401', response.json()['detail'])
+
     def test_endpoint_needs_staff(self):
         user = User.objects.create_user('rep', password='pw')
         token, _ = Token.objects.get_or_create(user=user)

@@ -407,6 +407,10 @@ def product_sync_geller_ai(request, product_id):
     except requests.Timeout:
         logger.warning('Geller AI sync timed out for competitor product %s', product.pk)
         return error('Geller AI timed out. Try again.', status=504)
+    except requests.HTTPError as e:
+        code = e.response.status_code if e.response is not None else '?'
+        logger.warning('Geller AI refused competitor product %s: %s', product.pk, e)
+        return error(f'Geller AI refused the sync (HTTP {code}).', status=502)
     except requests.RequestException as e:
         logger.warning('Geller AI sync failed for competitor product %s: %s', product.pk, e)
         return error('Could not reach Geller AI.', status=502)
