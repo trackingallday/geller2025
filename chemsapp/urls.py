@@ -1,5 +1,5 @@
 from django.contrib import admin
-from django.urls import re_path
+from django.urls import path, re_path
 from rest_framework.authtoken import views as drf_views
 from chemsapp.views import customers_list, products_list, sds_products, info_sheet_products, new_customer, edit_customer, safety_wears_list,\
     new_product, edit_product, user_details, products_map, customers_table, customers_table_admin, distributors_list,\
@@ -14,6 +14,7 @@ from chemsapp import product_api_views
 from chemsapp import application_type_api_views
 from chemsapp import document_api_views
 from chemsapp import contact_api_views
+from chemsapp import sds_subscriptions
 from chemsapp import customer_api_views
 from chemsapp import workflow_api_views
 
@@ -148,6 +149,12 @@ urlpatterns = [
     re_path(r'^staff-api/contacts/(?P<contact_id>\d+)/$',
             contact_api_views.contact_detail,
             name='staff_api_contact_detail'),
+    re_path(r'^staff-api/sds-subscriptions/$',
+            sds_subscriptions.subscription_list,
+            name='staff_api_sds_subscription_list'),
+    re_path(r'^staff-api/sds-subscriptions/(?P<subscription_id>\d+)/$',
+            sds_subscriptions.subscription_detail,
+            name='staff_api_sds_subscription_detail'),
 
     # Orders, proposals and tickets: list and detail for the admin app.
     re_path(r'^staff-api/orders/$',
@@ -258,6 +265,7 @@ urlpatterns = [
     re_path(r'^categories_list/', categories_list, name="categories_list"),
     re_path(r'^sizes_list/', sizes_list, name="sizes_list"),
     re_path(r'^sds_enquire/', sds_enquire, name="sds_enquire"),
+    path('sds-unsubscribe/<uuid:token>/', sds_subscriptions.unsubscribe, name='sds_unsubscribe'),
     re_path(r'^backup_documents/', backup_documents, name="backup_documents"),
     re_path(r'^wall_chart_pdf/', wall_chart_pdf, name="wall_chart_pdf"),
 

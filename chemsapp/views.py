@@ -1055,6 +1055,18 @@ def _onepagecrm_create_contact_with_note(name, email, note_text, tags, company_n
     return create_contact_with_note(name, email, note_text, tags, company_name=company_name)
 
 
+def _sds_note(b):
+    """The OnePageCRM note text for an SDS download."""
+    lines = ['Downloaded SDS for product: {} (id {})'.format(b.get('productName', ''), b.get('productId')),
+             'Distributor: {}'.format(b.get('distributorName') or '-')]
+    if b.get('subscribed') == 'Yes':
+        lines.append('Subscribed to SDS update emails')
+        lines.append('Phone: {}'.format(b.get('phone') or '-'))
+        lines.append('Address: {}'.format(b.get('address') or '-'))
+        lines.append('Business type: {}'.format(b.get('businessType') or '-'))
+    return '\n'.join(lines)
+
+
 def push_sds_to_onepagecrm(b):
     """Push an SDS-download lead into OnePageCRM as a contact tagged with the product,
     plus a note recording the download. `b` must contain nameFrom, emailFrom,
@@ -1066,8 +1078,7 @@ def push_sds_to_onepagecrm(b):
     contact_id = _onepagecrm_create_contact_with_note(
         name=b.get('nameFrom'),
         email=b.get('emailFrom'),
-        note_text='Downloaded SDS for product: {} (id {})\nDistributor: {}'.format(
-            product_name, b.get('productId'), b.get('distributorName') or '-'),
+        note_text=_sds_note(b),
         tags=['Download SDS for {}'.format(product_name)],
         company_name=b.get('companyName'),
     )
@@ -1098,6 +1109,17 @@ def push_contact_to_onepagecrm(b):
 
 @csrf_exempt
 def sds_enquire(request):
+    """The website SDS form. Saves the contact, then the download starts.
+
+    If the person ticks "Email me when this SDS changes", the form also
+    sends phone, address and business type, and we make an SdsSubscription.
+    The response is always 200, so a fault here never blocks the download.
+    """
+    from chemsapp.sds_subscriptions import (
+        send_confirmation, subscribe_from_form, wants_subscription)
+
+    subscribed = False
+    subscribe_errors = []
     try:
         b = json.loads(request.GET['data'])
         b['isSDSDownload'] = True
@@ -1114,7 +1136,15 @@ def sds_enquire(request):
         c.is_valid()
 
         a = c.validated_data
-        c.create({**a, 'product': product})
+        contact = c.create({**a, 'product': product})
+
+        subscription = None
+        if wants_subscription(b):
+            subscription, subscribe_errors = subscribe_from_form(b, product, contact)
+            subscribed = subscription is not None
+            if subscribe_errors:
+                logger.warning("SDS subscription refused: %s", subscribe_errors)
+        b['subscribed'] = 'Yes' if subscribed else 'No'
 
         # Push the lead to OnePageCRM (tag + note). Isolated so a CRM outage
         # never breaks the SDS download for the customer.
@@ -1123,21 +1153,30 @@ def sds_enquire(request):
         except Exception as crm_err:
             logger.error("OnePageCRM SDS push failed: %s", crm_err)
 
-        mail_admin_async(
-            'Contact from Geller.co.nz',
-            """A customer has downloaded an SDS for a product.
+        details = {'companyName': '', 'distributorName': '', 'phone': '', 'address': '',
+                   'businessType': '', **b}
+        body = """A customer has downloaded an SDS for a product.
 Name: {nameFrom}
 Company: {companyName}
 Email: {emailFrom}
 Distributor: {distributorName}
-Product: {productName}""".format(**{'companyName': '', 'distributorName': '', **b}),
-        )
+Product: {productName}
+SDS update emails: {subscribed}""".format(**details)
+        if subscribed:
+            body += """
+Phone: {phone}
+Address: {address}
+Business type: {businessType}""".format(**details)
+        mail_admin_async('Contact from Geller.co.nz', body)
+
+        if subscription is not None:
+            send_confirmation(subscription)
     except Exception as e:
         # Dump the error into alllogs.log
         logger.error(e)
 
     # Return response even if there is an error.
-    return JsonResponse({'sddsfds':'sdfsefsfseffse'})
+    return JsonResponse({'subscribed': subscribed, 'errors': subscribe_errors})
 
 
 def _download_pdf_document(file_path, preferred_name=None):

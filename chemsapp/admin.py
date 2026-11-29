@@ -8,7 +8,7 @@ from chemsapp.models import SafetyWear, Distributor, Customer, Profile,\
     Product, ProductAdd, ProductRemove, ProductCategory, Post, MarketCategory, Config, Contact, Size,\
     MarketSector, MarketSectorSection, NewsArticle, ProductVariant, CustomerProductVariant, CustomerContact,\
     ApplicationType, DilutionVariant, PricingVariant, GroupPricingVariant, ProductEquivalency, CustomerGroup,\
-    AppLeadSignupCode
+    AppLeadSignupCode, SdsSubscription
 from import_export.admin import ImportExportModelAdmin
 from import_export import resources
 from .forms import ProductCategoryForm, PostForm, SpecialPostForm, DistributorAdminForm, DistributorUserInlineForm, ProductForm,\
@@ -647,6 +647,16 @@ class NewsPostAdmin(ImportExportModelAdmin):
 
 admin.site.register(SafetyWear, SafetyWearAdmin)
 admin.site.register(Contact, ContactAdmin)
+
+
+@admin.register(SdsSubscription)
+class SdsSubscriptionAdmin(admin.ModelAdmin):
+    list_display = ['email', 'name', 'company', 'product', 'distributor', 'business_type',
+                    'created_at', 'unsubscribed_at', 'sent_count']
+    list_filter = ['unsubscribed_at']
+    search_fields = ['email', 'name', 'company', 'distributor', 'business_type', 'product__name']
+    raw_id_fields = ['product', 'contact', 'last_sent_document']
+    readonly_fields = ['token', 'created_at', 'updated_at', 'sent_count', 'last_sent_at']
 admin.site.register(Size, SizeAdmin)
 admin.site.register(Config, ConfigAdmin)
 admin.site.register(Distributor, DistributorAdmin)

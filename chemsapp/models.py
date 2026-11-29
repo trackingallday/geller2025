@@ -807,3 +807,61 @@ def _record_product_document_versions(sender, instance, raw=False, **kwargs):
 def _record_label_versions(sender, instance, raw=False, **kwargs):
     if not raw:
         record_document_versions(instance, instance.product, variant=instance)
+
+
+class SdsSubscription(models.Model):
+    """A person who wants an email each time a new SDS of a product comes in.
+
+    The website SDS form makes the row when the person ticks the box. One
+    row per product and email address. An unsubscribe sets
+    ``unsubscribed_at``, so staff can still see the row.
+    """
+
+    product = models.ForeignKey(Product, related_name='sds_subscriptions', on_delete=models.CASCADE)
+    contact = models.ForeignKey(
+        Contact, related_name='sds_subscriptions', on_delete=models.SET_NULL, blank=True, null=True,
+        help_text='The SDS download that made or last renewed this row.')
+    name = models.CharField(max_length=255)
+    email = models.EmailField(help_text='Lower case.')
+    company = models.CharField(max_length=255)
+    phone = models.CharField(max_length=100)
+    address = models.CharField(max_length=500)
+    business_type = models.CharField(max_length=255)
+    distributor = models.CharField(max_length=255)
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False,
+                             help_text='The secret in the unsubscribe link.')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    unsubscribed_at = models.DateTimeField(blank=True, null=True)
+    sent_count = models.PositiveIntegerField(default=0)
+    last_sent_at = models.DateTimeField(blank=True, null=True)
+    last_sent_document = models.ForeignKey(
+        ProductDocument, related_name='+', on_delete=models.SET_NULL, blank=True, null=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        constraints = [
+            models.UniqueConstraint(fields=['product', 'email'], name='unique_sds_subscription'),
+        ]
+
+    def __str__(self):
+        return f'{self.email} for {self.product.name}'
+
+    @property
+    def is_active(self):
+        return self.unsubscribed_at is None
+
+
+@receiver(post_save, sender=ProductDocument)
+def _notify_sds_subscribers(sender, instance, created, raw=False, **kwargs):
+    """After the save commits, email the subscribers of a new product SDS.
+
+    The upload view sets the product pointer after it makes the row, so the
+    check that the row is current must wait for the commit.
+    """
+    if raw or not created or instance.kind != ProductDocument.SDS or instance.variant_id:
+        return
+    from django.db import transaction
+    from chemsapp.sds_subscriptions import notify_subscribers
+    document_id = instance.pk
+    transaction.on_commit(lambda: notify_subscribers(document_id))
