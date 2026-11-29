@@ -1,3 +1,5 @@
+import os
+
 from django.db import IntegrityError
 from django.test import SimpleTestCase, TestCase
 
@@ -293,3 +295,167 @@ class UploadScriptTests(SimpleTestCase):
         rows = [{'brand': 'A'}, {'brand': 'b'}, {'brand': 'B'}]
         self.assertEqual(len(select_entries(rows, brand='B')), 2)
         self.assertEqual(len(select_entries(rows, limit=1)), 1)
+
+
+class StaffApiTests(TestCase):
+    """The staff API of the admin app competitor screen."""
+
+    def setUp(self):
+        from django.contrib.auth.models import User
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from rest_framework.authtoken.models import Token
+
+        self.upload = SimpleUploadedFile
+        staff = User.objects.create_user('staff', password='pw', is_staff=True)
+        token, _ = Token.objects.get_or_create(user=staff)
+        self.auth = {'HTTP_AUTHORIZATION': f'Token {token.key}', 'HTTP_ACCEPT': 'application/json'}
+        self.geller = Product.objects.create(name='Fresh Caress', brand='Geller')
+        self.brand = CompetitorBrand.objects.create(name='Acme', segment='Cleaning')
+        self.other = CompetitorBrand.objects.create(name='Zeta')
+        self.matched = CompetitorProduct.objects.create(
+            brand=self.brand, name='Acme Foam', tier2_type='Degreaser',
+            geller_match=self.geller, geller_match_text='Fresh Caress')
+        self.unresolved = CompetitorProduct.objects.create(
+            brand=self.brand, name='Acme Gel', geller_match_text='Nothing Like It')
+        self.none = CompetitorProduct.objects.create(
+            brand=self.other, name='Zeta Wash', status=CompetitorProduct.OUTSIDE_CORE)
+        self.sds = CompetitorDocument.objects.create(
+            product=self.matched, kind='sds', file_name='foam.pdf',
+            file=self.upload('foam.pdf', b'%PDF-1'))
+
+    def get(self, url, **params):
+        response = self.client.get(url, params, **self.auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()['data']
+
+    def names(self, **params):
+        return [p['name'] for p in self.get('/competitors/api/products/', **params)['products']]
+
+    def test_needs_staff(self):
+        response = self.client.get('/competitors/api/products/', HTTP_ACCEPT='application/json')
+        self.assertEqual(response.status_code, 401)
+
+    def test_list_filters(self):
+        self.assertEqual(self.names(), ['Acme Foam', 'Acme Gel', 'Zeta Wash'])
+        self.assertEqual(self.names(q='gel'), ['Acme Gel'])
+        self.assertEqual(self.names(brand=self.other.pk), ['Zeta Wash'])
+        self.assertEqual(self.names(status='outside_core'), ['Zeta Wash'])
+        self.assertEqual(self.names(type='Degreaser'), ['Acme Foam'])
+        self.assertEqual(self.names(sds='1'), ['Acme Foam'])
+        self.assertEqual(self.names(sds='0'), ['Acme Gel', 'Zeta Wash'])
+        self.assertEqual(self.names(image='0'), ['Acme Foam', 'Acme Gel', 'Zeta Wash'])
+        self.assertEqual(self.names(match='matched'), ['Acme Foam'])
+        self.assertEqual(self.names(match='unresolved'), ['Acme Gel'])
+        self.assertEqual(self.names(match='none'), ['Zeta Wash'])
+
+    def test_list_row_and_pager(self):
+        body = self.get('/competitors/api/products/')
+        self.assertEqual((body['total'], body['page'], body['has_more']), (3, 1, False))
+        row = body['products'][0]
+        self.assertEqual(row['brand'], {'id': self.brand.pk, 'name': 'Acme'})
+        self.assertEqual((row['sds_count'], row['pi_count']), (1, 0))
+        self.assertEqual(row['geller_match'], {'id': self.geller.pk, 'name': 'Fresh Caress'})
+
+    def test_detail_has_documents_with_urls(self):
+        body = self.get(f'/competitors/api/products/{self.matched.pk}/')
+        self.assertEqual(body['brand']['name'], 'Acme')
+        doc = body['documents'][0]
+        self.assertEqual((doc['kind'], doc['file_name'], doc['size']), ('sds', 'foam.pdf', 6))
+        self.assertTrue(doc['url'].startswith('http://testserver/media/competitors/docs/'))
+
+    def test_patch_changes_only_sent_fields(self):
+        response = self.client.patch(
+            f'/competitors/api/products/{self.matched.pk}/',
+            data='{"description": "New text", "geller_match": null}',
+            content_type='application/json', **self.auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.matched.refresh_from_db()
+        self.assertEqual(self.matched.description, 'New text')
+        self.assertIsNone(self.matched.geller_match)
+        self.assertEqual(self.matched.tier2_type, 'Degreaser')
+        self.assertEqual(self.matched.geller_match_text, 'Fresh Caress')
+
+    def test_patch_refuses_a_bad_value(self):
+        response = self.client.patch(
+            f'/competitors/api/products/{self.matched.pk}/', data='{"status": "nope"}',
+            content_type='application/json', **self.auth)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('status', response.json()['errors'])
+
+    def test_image_upload_then_clear(self):
+        url = f'/competitors/api/products/{self.matched.pk}/'
+        png = (b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06'
+               b'\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00'
+               b'\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82')
+        response = self.client.post(url, {'image': self.upload('a.png', png, 'image/png')}, **self.auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertIsNotNone(response.json()['data']['image_url'])
+        self.matched.refresh_from_db()
+        self.assertEqual(self.matched.image_file_name, os.path.basename(self.matched.image.name))
+        self.assertEqual(self.matched.tier2_type, 'Degreaser')
+        response = self.client.post(url, {'image-clear': 'on'}, **self.auth)
+        self.assertIsNone(response.json()['data']['image_url'])
+        self.matched.refresh_from_db()
+        self.assertEqual(self.matched.image_file_name, '')
+
+    def test_create_product(self):
+        response = self.client.post('/competitors/api/products/', {
+            'brand': self.other.pk, 'name': 'Zeta Shine', 'status': 'active'}, **self.auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(CompetitorProduct.objects.filter(name='Zeta Shine', brand=self.other).exists())
+
+    def test_delete_product_removes_files(self):
+        storage, name = self.sds.file.storage, self.sds.file.name
+        response = self.client.delete(f'/competitors/api/products/{self.matched.pk}/', **self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(CompetitorProduct.objects.filter(pk=self.matched.pk).exists())
+        self.assertFalse(storage.exists(name))
+
+    def test_add_document_makes_the_old_sds_not_latest(self):
+        response = self.client.post(
+            f'/competitors/api/products/{self.matched.pk}/documents/',
+            {'kind': 'sds', 'file': self.upload('new.pdf', b'%PDF-2'), 'version': '3',
+             'issued_on': '2026-01-02'}, **self.auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()['data']
+        self.assertEqual((body['file_name'], body['version'], body['is_latest']), ('new.pdf', '3', True))
+        self.sds.refresh_from_db()
+        self.assertFalse(self.sds.is_latest)
+
+    def test_add_document_refuses_a_duplicate_name(self):
+        response = self.client.post(
+            f'/competitors/api/products/{self.matched.pk}/documents/',
+            {'kind': 'pi', 'file': self.upload('foam.pdf', b'x')}, **self.auth)
+        self.assertEqual(response.status_code, 400)
+
+    def test_document_patch_replace_and_delete(self):
+        url = f'/competitors/api/documents/{self.sds.pk}/'
+        response = self.client.patch(url, data='{"version": "9"}',
+                                     content_type='application/json', **self.auth)
+        self.assertEqual(response.json()['data']['version'], '9')
+        self.assertEqual(response.json()['data']['kind'], 'sds')
+        old = self.sds.file.name
+        response = self.client.post(url, {'file': self.upload('other.pdf', b'%PDF-3')}, **self.auth)
+        self.assertEqual(response.json()['data']['file_name'], 'other.pdf')
+        self.assertFalse(self.sds.file.storage.exists(old))
+        response = self.client.delete(url, **self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(CompetitorDocument.objects.filter(pk=self.sds.pk).exists())
+
+    def test_download_uses_the_original_name(self):
+        response = self.client.get(f'/competitors/api/documents/{self.sds.pk}/download/', **self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('foam.pdf', response['Content-Disposition'])
+        self.assertEqual(b''.join(response.streaming_content), b'%PDF-1')
+
+    def test_options_and_brand_patch(self):
+        body = self.get('/competitors/api/options/')
+        self.assertEqual([(b['name'], b['product_count']) for b in body['brands']],
+                         [('Acme', 2), ('Zeta', 1)])
+        self.assertEqual(body['types'], ['Degreaser'])
+        response = self.client.patch(f'/competitors/api/brands/{self.brand.pk}/',
+                                     data='{"website": "https://acme.example"}',
+                                     content_type='application/json', **self.auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.brand.refresh_from_db()
+        self.assertEqual((self.brand.website, self.brand.segment), ('https://acme.example', 'Cleaning'))
