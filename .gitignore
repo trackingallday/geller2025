@@ -102,3 +102,4 @@ media/documents/2261558143_lsJBYwT.jpg
 
 # Local dev settings (machine-specific, do not deploy)
 chemicaldatasheets/settings_dev.py
+competitors/importer/out/

@@ -15,8 +15,15 @@ Data folder: `~/Documents/GitHub/geller-files-competitor-data/Competitors`
    - `CompetitorProduct.image_file_name` keeps the original image name, so the importer can skip uploads.
    - `CompetitorDocument` is unique on (`product`, `file_name`).
    - Not pushed. The URLs are not wired yet (step 3).
-2. NEXT: `competitors/importer/naming.py` (file name regex, `norm`) and `build_manifest.py` (makes `manifest.json` + `unmatched.csv`). Tests on sample file names. Run it on the real folder and read the match report. Target: more than 2,950 matched SDS.
-3. The import endpoint and the status endpoint (`@staff_api`), wire `competitors/urls.py` into `chemicaldatasheets/urls.py`, API tests.
+2. DONE: `competitors/importer/naming.py` (`parse_file_name`, `norm`, `strip_size`, `kind_for`) and `build_manifest.py`. 13 new tests (18 in the app).
+   - Run: `.venv/bin/python -m competitors.importer.build_manifest --source ~/Documents/GitHub/geller-files-competitor-data/Competitors`
+   - Output goes to `competitors/importer/out/` (git-ignored): `manifest.json`, `unmatched.csv`, `report.json`.
+   - Result: 3,486 products (376 outside core, 227 "Delete" rows skipped), 184 brands. 2,995 SDS files matched. 2,900 products have an SDS, 2,093 an image, 1,450 a PI.
+   - Against the sheet `SDS = Y` column: 2,835 of 2,893 rows get an SDS. The 58 misses have a different register name ("Hyposal" against "Hyposal Bleach Sanitiser"). They are not guessed.
+   - The 744 unmatched SDS are mostly products that are not in the master sheet (pest control, auto, removed duplicates, old lines). This is correct.
+   - The "Info Sheets" folder imports as kind `pi`. The "Other" folder (brochures) is skipped.
+   - 6 sheet rows have a duplicate (brand, name). The upsert on (brand, name) merges them. The list is in `report.json` > `duplicate_names`.
+3. NEXT: The import endpoint and the status endpoint (`@staff_api`), wire `competitors/urls.py` into `chemicaldatasheets/urls.py`, API tests.
 4. `upload.py`. A full run on the local `geller1` database.
 5. Ask the user before the push and the production upload.
 
