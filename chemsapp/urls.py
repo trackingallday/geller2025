@@ -15,6 +15,7 @@ from chemsapp import application_type_api_views
 from chemsapp import document_api_views
 from chemsapp import contact_api_views
 from chemsapp import sds_subscriptions
+from chemsapp import address_autocomplete
 from chemsapp import customer_api_views
 from chemsapp import workflow_api_views
 
@@ -266,6 +267,7 @@ urlpatterns = [
     re_path(r'^sizes_list/', sizes_list, name="sizes_list"),
     re_path(r'^sds_enquire/', sds_enquire, name="sds_enquire"),
     path('sds-unsubscribe/<uuid:token>/', sds_subscriptions.unsubscribe, name='sds_unsubscribe'),
+    path('address_autocomplete/', address_autocomplete.address_autocomplete, name='address_autocomplete'),
     re_path(r'^backup_documents/', backup_documents, name="backup_documents"),
     re_path(r'^wall_chart_pdf/', wall_chart_pdf, name="wall_chart_pdf"),
 
