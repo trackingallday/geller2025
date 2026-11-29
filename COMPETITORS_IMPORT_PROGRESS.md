@@ -45,7 +45,12 @@ Data folder: `~/Documents/GitHub/geller-files-competitor-data/Competitors`
    - The production log is `competitors/importer/out/upload_log_prod.csv`.
    - Login: `adminrimu`, password without the `!` at the end.
    - Django changes spaces in file names to underscores (`/media/competitors/docs/Advance_Clean_-_SDS_-_...pdf`).
-7. NEXT: look at the unresolved `geller_match` rows on production. Do not run a Django shell on production for this. Use the admin list or a new staff API.
+8. DONE (not pushed): the admin app screen `/competitors`.
+   - Django: `competitors/staff_api_views.py` (commit `ffdecc4`). 14 API tests. `GET/POST /competitors/api/products/`, `GET/PATCH/POST/DELETE .../products/<id>/`, `POST .../products/<id>/documents/`, `PATCH/POST/DELETE .../documents/<id>/`, `GET .../documents/<id>/download/`, `GET .../options/`, `PATCH .../brands/<id>/`.
+   - Admin app: `src/features/competitors/` (commit `4ad5f9c`). Table and image grid, 9 filters, pager, panel with Overview, Edit, Image & documents, Brand tabs. Up and down keys move through the list.
+   - The filter "Name not found in Geller" (`match=unresolved`) shows the unresolved `geller_match` rows. Staff can set the match on the Edit tab.
+   - NEXT: push Django first, then the admin app. Ask the user before each push.
+7. LATER: look at the unresolved `geller_match` rows on production. Do not run a Django shell on production for this. Use the admin list or a new staff API.
 
 ## Facts for the next steps
 - The master sheet: `Competitor Product Categorisation - 2026-11-23 v31.xlsx`, sheet `Competitor Products` (3,713 rows). The headers are on row 1. The brand fields come from the sheet `Brand Positioning Map`.
