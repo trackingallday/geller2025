@@ -23,8 +23,19 @@ Data folder: `~/Documents/GitHub/geller-files-competitor-data/Competitors`
    - The 744 unmatched SDS are mostly products that are not in the master sheet (pest control, auto, removed duplicates, old lines). This is correct.
    - The "Info Sheets" folder imports as kind `pi`. The "Other" folder (brochures) is skipped.
    - 6 sheet rows have a duplicate (brand, name). The upsert on (brand, name) merges them. The list is in `report.json` > `duplicate_names`.
-3. NEXT: The import endpoint and the status endpoint (`@staff_api`), wire `competitors/urls.py` into `chemicaldatasheets/urls.py`, API tests.
-4. `upload.py`. A full run on the local `geller1` database.
+3. DONE: `competitors/views.py` and `competitors/urls.py`, wired at `/competitors/` in `chemicaldatasheets/urls.py`. 6 API tests (24 in the app, all pass).
+   - `POST /competitors/api/import/` (`@staff_api`, token or session). Multipart: `data` = JSON of one manifest entry, files `image`, `sds`, `pi_0..n` (same order as `data['pi']`).
+   - The response has `files`: each key is `written`, `skipped` (the file is on the row already) or `missing` (no row and no file sent).
+   - The image name on the server is `os.path.basename(data['image'])`. The view calls `downscale_image` on the saved image.
+   - `resolve_geller` matches `geller_match_text` and `geller_step_up_text` to `Product.name` (iexact, then `norm`, then `norm` without the brand prefix).
+   - `GET /competitors/api/import/status/` gives `counts`, plus `documents` and `images` as lists of keys `"brand|product name|file_name"`.
+4. NEXT: `competitors/importer/upload.py`.
+   - No Django import. Use `requests` only. Flags: `--base-url`, `--username`, `--password` (or env), `--limit N`, `--brand X`, `--manifest` (default `competitors/importer/out/manifest.json`), `--source` (the data folder).
+   - Get a token from `POST /get_auth_token/` (JSON body `username`, `password`).
+   - Call the status endpoint once. For each product, send a file only if its key `brand|name|file_name` is not in the status list. Always send `data`.
+   - Retry 3 times on a 5xx response or a connection error. Append each result to `competitors/importer/out/upload_log.csv`.
+   - Write a few tests with a mocked `requests.Session` (the key logic and the skip logic).
+   - Then a full run on the local `geller1` database (start the server with `--settings=chemicaldatasheets.settings_dev`, user `uitest`). A second run must write zero files.
 5. Ask the user before the push and the production upload.
 
 ## Facts for the next steps

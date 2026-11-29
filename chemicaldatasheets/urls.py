@@ -38,6 +38,7 @@ urlpatterns = [
     re_path(r'^quotes/', include('quotes.urls')),
     re_path(r'^tickets/', include('tickets.urls')),
     re_path(r'^ai/', include('ai.urls')),
+    re_path(r'^competitors/', include('competitors.urls')),
     re_path(r'', include('chemsapp.urls' )),
 
 ]

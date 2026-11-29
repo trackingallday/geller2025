@@ -1,6 +1,8 @@
 from django.db import IntegrityError
 from django.test import SimpleTestCase, TestCase
 
+from chemsapp.models import Product
+
 from .importer.build_manifest import Matcher
 from .importer.naming import kind_for, norm, parse_file_name, strip_size
 from .models import CompetitorBrand, CompetitorDocument, CompetitorProduct
@@ -104,3 +106,94 @@ class MatcherTests(SimpleTestCase):
     def test_name_only_when_unique(self):
         self.assertEqual(self.matcher.find([''], 'Moss Kill'), (3, 'name_only'))
         self.assertEqual(self.matcher.find(['Other'], 'Glass Cleaner'), (None, None))
+
+
+class ImportApiTests(TestCase):
+    """The staff import API that competitors/importer/upload.py calls."""
+
+    def setUp(self):
+        import json
+        from django.contrib.auth.models import User
+        from rest_framework.authtoken.models import Token
+
+        self.json = json
+        self.staff = User.objects.create_user('staff', password='pw', is_staff=True)
+        token, _ = Token.objects.get_or_create(user=self.staff)
+        self.auth = {'HTTP_AUTHORIZATION': f'Token {token.key}'}
+        self.geller = Product.objects.create(name='Fresh Caress Air Freshener', brand='Geller')
+        self.entry = {
+            'brand': 'Advance Clean',
+            'name': 'Advance Odour Out',
+            'base_name': 'Advance Odour Out',
+            'status': 'active',
+            'ladder_rank': None,
+            'source_row': 21,
+            'geller_match_text': 'fresh caress air-freshener',
+            'geller_step_up_text': 'Not a Geller product',
+            'brand_fields': {'segment': 'Cleaning Chemicals', 'positioning': 'Performance Branded'},
+            'sds': {'path': 'x/SDS/a.pdf', 'file_name': 'a.pdf', 'version': '2', 'date': '2022-09-29'},
+            'pi': [{'path': 'x/PI/b.pdf', 'file_name': 'b.pdf', 'version': '', 'date': ''}],
+            'image': 'x/Images/c.jpg',
+        }
+
+    def _files(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        return {
+            'sds': SimpleUploadedFile('a.pdf', b'%PDF sds', content_type='application/pdf'),
+            'pi_0': SimpleUploadedFile('b.pdf', b'%PDF pi', content_type='application/pdf'),
+            'image': SimpleUploadedFile('c.jpg', b'not really a jpeg', content_type='image/jpeg'),
+        }
+
+    def _post(self, entry=None, files=None, **extra):
+        body = {'data': self.json.dumps(entry or self.entry)}
+        body.update(files or {})
+        return self.client.post('/competitors/api/import/', body, **{**self.auth, **extra})
+
+    def test_refuses_anonymous(self):
+        response = self.client.post(
+            '/competitors/api/import/', {'data': '{}'}, HTTP_ACCEPT='application/json')
+        self.assertEqual(response.status_code, 401)
+
+    def test_refuses_bad_data(self):
+        response = self.client.post('/competitors/api/import/', {'data': 'nope'}, **self.auth)
+        self.assertEqual(response.status_code, 400)
+
+    def test_import_creates_rows_and_files(self):
+        response = self._post(files=self._files())
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertTrue(body['created'])
+        self.assertEqual(body['files'], {'image': 'written', 'sds': 'written', 'pi_0': 'written'})
+        product = CompetitorProduct.objects.get(id=body['id'])
+        self.assertEqual(product.brand.segment, 'Cleaning Chemicals')
+        self.assertEqual(product.geller_match, self.geller)
+        self.assertIsNone(product.geller_step_up)
+        self.assertEqual(product.image_file_name, 'c.jpg')
+        sds = product.documents.get(kind=CompetitorDocument.SDS)
+        self.assertEqual(sds.version, '2')
+        self.assertEqual(str(sds.issued_on), '2022-09-29')
+        self.assertEqual(product.documents.filter(kind=CompetitorDocument.PI).count(), 1)
+
+    def test_second_run_skips_files(self):
+        self._post(files=self._files())
+        entry = dict(self.entry, description='New text')
+        body = self._post(entry=entry, files=self._files()).json()
+        self.assertFalse(body['created'])
+        self.assertEqual(body['files'], {'image': 'skipped', 'sds': 'skipped', 'pi_0': 'skipped'})
+        product = CompetitorProduct.objects.get()
+        self.assertEqual(product.description, 'New text')
+        self.assertEqual(CompetitorDocument.objects.count(), 2)
+
+    def test_metadata_only_post_reports_missing_files(self):
+        body = self._post().json()
+        self.assertEqual(body['files'], {'image': 'missing', 'sds': 'missing', 'pi_0': 'missing'})
+        self.assertEqual(CompetitorDocument.objects.count(), 0)
+
+    def test_status_lists_files_by_product(self):
+        self._post(files=self._files())
+        response = self.client.get('/competitors/api/import/status/', **self.auth)
+        body = response.json()
+        self.assertEqual(body['counts'], {
+            'brands': 1, 'products': 1, 'sds': 1, 'pi': 1, 'images': 1})
+        self.assertIn('Advance Clean|Advance Odour Out|a.pdf', body['documents'])
+        self.assertEqual(body['images'], ['Advance Clean|Advance Odour Out|c.jpg'])
