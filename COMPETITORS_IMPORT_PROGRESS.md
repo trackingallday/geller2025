@@ -39,8 +39,13 @@ Data folder: `~/Documents/GitHub/geller-files-competitor-data/Competitors`
    - `geller_match` resolved for 1,287 of 2,777 rows on the local DB. Production product names can give a different number.
 5. DONE: steps 1-4 are committed (4 commits, last `fb45dea`). NOT pushed.
    - NEXT: ask the user before the push. A push is a production deploy, and it runs `migrate`.
-6. After the deploy, ask the user. Then do a production test with `--base-url https://admin.geller.co.nz --brand "Advance Clean"`, then the full run. Use a production staff account (not `uitest`).
-   - Look at the unresolved `geller_match` rows on production after the run.
+6. DONE (2026-11-29): pushed and deployed. `migrate` made the tables.
+   - Test with `--brand "Advance Clean"`: 69 products, 203 files, 0 failed. The PDF and image URLs give HTTP 200.
+   - Full run: 6,495 written, 203 skipped, 0 failed. Server: 184 brands, 3,486 products, 2,900 SDS, 1,705 PI, 2,093 images. This is the same as the local run.
+   - The production log is `competitors/importer/out/upload_log_prod.csv`.
+   - Login: `adminrimu`, password without the `!` at the end.
+   - Django changes spaces in file names to underscores (`/media/competitors/docs/Advance_Clean_-_SDS_-_...pdf`).
+7. NEXT: look at the unresolved `geller_match` rows on production. Do not run a Django shell on production for this. Use the admin list or a new staff API.
 
 ## Facts for the next steps
 - The master sheet: `Competitor Product Categorisation - 2026-11-23 v31.xlsx`, sheet `Competitor Products` (3,713 rows). The headers are on row 1. The brand fields come from the sheet `Brand Positioning Map`.
