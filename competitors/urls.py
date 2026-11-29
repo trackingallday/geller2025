@@ -12,6 +12,8 @@ urlpatterns = [
     path('api/options/', staff.options, name='options'),
     path('api/products/', staff.product_list, name='product_list'),
     path('api/products/<int:product_id>/', staff.product_detail, name='product_detail'),
+    path('api/products/<int:product_id>/sync-geller-ai/', staff.product_sync_geller_ai,
+         name='product_sync_geller_ai'),
     path('api/products/<int:product_id>/documents/', staff.document_create, name='document_create'),
     path('api/documents/<int:document_id>/', staff.document_detail, name='document_detail'),
     path('api/documents/<int:document_id>/download/', staff.document_download,

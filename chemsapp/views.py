@@ -623,6 +623,8 @@ def user_details(request):
             return JsonResponse({'error': 'User has no profile'}, status=400)
 
         data = UserSerializer(request.user).data
+        # Geller AI reads is_staff: only staff can reset its search index.
+        data['is_staff'] = request.user.is_staff
         data['emails'] = [u.email for u in User.objects.all()]
         return JsonResponse(data)
     except Exception as e:

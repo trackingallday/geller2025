@@ -5,8 +5,10 @@ through these views. The importer uses its own views in ``views.py``.
 
 Every view needs a staff token or a staff session (``@staff_api``).
 """
+import logging
 import os
 
+import requests
 from django import forms
 from django.db.models import Count, Q
 from django.http import FileResponse
@@ -17,7 +19,10 @@ from chemsapp.staff_api import (
     error, form_data, form_errors_response, json_body, ok, search_q, staff_api)
 from chemsapp.views import downscale_image
 
+from .ai_sync import sync_competitor_to_geller_ai
 from .models import CompetitorBrand, CompetitorDocument, CompetitorProduct
+
+logger = logging.getLogger(__name__)
 
 PAGE_SIZE = 50
 SEARCH_FIELDS = [
@@ -384,3 +389,25 @@ def brand_detail(request, brand_id):
         return form_errors_response(form)
     brand = form.save()
     return ok(_brand(brand, brand.products.count()))
+
+
+@staff_api
+@require_http_methods(['POST'])
+def product_sync_geller_ai(request, product_id):
+    """Push one competitor product into the Geller AI search index.
+
+    ``include_pdfs`` (default true) also sends the latest SDS and PI files.
+    """
+    product = get_object_or_404(
+        CompetitorProduct.objects.select_related('brand', 'geller_match', 'geller_step_up'),
+        pk=product_id)
+    include_pdfs = str(form_data(request).get('include_pdfs', 'true')).lower() == 'true'
+    try:
+        data = sync_competitor_to_geller_ai(product, request.user, include_pdfs)
+    except requests.Timeout:
+        logger.warning('Geller AI sync timed out for competitor product %s', product.pk)
+        return error('Geller AI timed out. Try again.', status=504)
+    except requests.RequestException as e:
+        logger.warning('Geller AI sync failed for competitor product %s: %s', product.pk, e)
+        return error('Could not reach Geller AI.', status=502)
+    return ok(data)
