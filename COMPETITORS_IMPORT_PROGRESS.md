@@ -37,8 +37,8 @@ Data folder: `~/Documents/GitHub/geller-files-competitor-data/Competitors`
    - Full suite: 589 tests, only the 3 known browser errors.
    - The admin list, the admin change page and one PDF URL give HTTP 200.
    - `geller_match` resolved for 1,287 of 2,777 rows on the local DB. Production product names can give a different number.
-   - Nothing is committed yet.
-5. NEXT: commit steps 1-4. Ask the user before the push (a push is a production deploy, and it runs `migrate`).
+5. DONE: steps 1-4 are committed (4 commits, last `fb45dea`). NOT pushed.
+   - NEXT: ask the user before the push. A push is a production deploy, and it runs `migrate`.
 6. After the deploy, ask the user. Then do a production test with `--base-url https://admin.geller.co.nz --brand "Advance Clean"`, then the full run. Use a production staff account (not `uitest`).
    - Look at the unresolved `geller_match` rows on production after the run.
 
