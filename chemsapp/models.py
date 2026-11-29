@@ -642,8 +642,18 @@ class GellerAISyncRun(models.Model):
     cleaned up, since the resulting table stays tiny (one row per bulk
     click, not per product).
     """
+    PRODUCTS = 'products'
+    RESET = 'reset'
+    KIND_CHOICES = [
+        (PRODUCTS, 'Sync all Geller products'),
+        (RESET, 'Reset Geller AI: erase the index and load everything again'),
+    ]
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     started_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True)
+    kind = models.CharField(max_length=20, choices=KIND_CHOICES, default=PRODUCTS)
+    # For a reset: reset, knowledge, products, competitors, then done or failed.
+    phase = models.CharField(max_length=20, blank=True, default='')
     include_pdfs = models.BooleanField(default=False)
     total = models.IntegerField(default=0)
     processed = models.IntegerField(default=0)
@@ -652,6 +662,7 @@ class GellerAISyncRun(models.Model):
     errors = models.JSONField(default=list, blank=True)
     done = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return f'sync run {self.pk} ({self.processed}/{self.total})'

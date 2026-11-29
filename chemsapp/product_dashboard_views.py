@@ -5,6 +5,7 @@ pricing page. This dashboard puts them on one page with five tabs, in the
 shape of the quote dashboard in quotes/dashboard_views.py.
 """
 import base64
+import datetime
 import json
 import logging
 import threading
@@ -17,6 +18,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
 from .forms import GroupPricingVariantForm, PricingVariantForm
@@ -789,7 +791,7 @@ def delete_group_pricing_variant(request, group_pricing_variant_id):
     return redirect(_dashboard_url(variant.product_id, 'variants', variant_id=variant.pk))
 
 
-def _sync_product_to_geller_ai(product, user, include_pdfs):
+def _sync_product_to_geller_ai(product, user, include_pdfs, timeout=None):
     """Push one product's data into geller_ai's real-time ingest endpoint.
 
     Returns the parsed JSON response on success. Raises requests.Timeout or
@@ -829,10 +831,19 @@ def _sync_product_to_geller_ai(product, user, include_pdfs):
         f"{settings.GELLER_AI_ENDPOINT}/ingest/product/{product.pk}",
         json=payload,
         headers={'Authorization': f'Token {token.key}'},
-        timeout=settings.GELLER_AI_SYNC_TIMEOUT,
+        timeout=timeout or settings.GELLER_AI_SYNC_TIMEOUT,
     )
     response.raise_for_status()
     return response.json()
+
+
+def _geller_products():
+    """The products that the bulk sync and the reset send to Geller AI.
+
+    Only the Geller brand. The other brands in Product are old competitor
+    rows. The competitor data now comes from the competitors app.
+    """
+    return Product.objects.filter(brand='Geller').order_by('pk')
 
 
 def _sync_error(message, status):
@@ -889,7 +900,7 @@ def _run_bulk_sync(run_id, user_id):
     from django.contrib.auth.models import User
     run = GellerAISyncRun.objects.get(pk=run_id)
     user = User.objects.get(pk=user_id)
-    product_ids = list(Product.objects.order_by('pk').values_list('pk', flat=True))
+    product_ids = list(_geller_products().values_list('pk', flat=True))
     run.total = len(product_ids)
     run.save(update_fields=['total'])
 
@@ -911,7 +922,7 @@ def _run_bulk_sync(run_id, user_id):
 
 @staff_api
 def sync_all_products_to_geller_ai(request):
-    """Start a background sync of every product (not competitor/knowledge data).
+    """Start a background sync of every Geller product (not competitor/knowledge data).
 
     Returns a run id immediately; the page polls sync_all_products_status
     for progress. Nothing stops a second concurrent run from being
@@ -944,5 +955,125 @@ def sync_all_products_status(request, run_id):
         'succeeded': run.succeeded,
         'failed': run.failed,
         'done': run.done,
+        'kind': run.kind,
+        'phase': run.phase,
         'errors': run.errors[-10:],
     })
+
+
+# A bulk sync calls the AI one product at a time. The AI reads the PDFs and
+# embeds them on its CPU, so one product with many PDFs can take minutes.
+RESET_ITEM_TIMEOUT = 300
+RESET_KNOWLEDGE_TIMEOUT = 900
+# A run with no progress for this time is stale (its thread stopped, for
+# example because of a deploy). Then a new reset can start.
+RESET_STALE_AFTER = datetime.timedelta(minutes=10)
+MAX_RUN_ERRORS = 200
+
+
+def _ai_post(path, body, user, timeout):
+    token, _ = Token.objects.get_or_create(user=user)
+    response = requests.post(
+        f"{settings.GELLER_AI_ENDPOINT}{path}", json=body,
+        headers={'Authorization': f'Token {token.key}'}, timeout=timeout)
+    response.raise_for_status()
+    data = response.json()
+    if not data.get('ok'):
+        raise RuntimeError(data.get('error') or 'Geller AI returned ok=false')
+    return data
+
+
+def _record_error(run, message):
+    if len(run.errors) < MAX_RUN_ERRORS:
+        run.errors.append(message)
+
+
+def _run_reset(run_id, user_id):
+    """Background thread body of "Reset Geller AI".
+
+    Phases, in sequence:
+      reset       erase the whole AI index
+      knowledge   the AI loads its knowledge, training and catalogue files again
+      products    every Geller product, with its PDFs
+      competitors every competitor product, with its latest SDS and PI files
+    If the reset or the knowledge phase fails, the run stops. A failure of
+    one product is recorded, and the run continues.
+    """
+    from django.contrib.auth.models import User
+    from competitors.ai_sync import competitor_queryset, sync_competitor_to_geller_ai
+
+    run = GellerAISyncRun.objects.get(pk=run_id)
+    user = User.objects.get(pk=user_id)
+    product_ids = list(_geller_products().values_list('pk', flat=True))
+    competitors = competitor_queryset()
+    competitor_ids = list(competitors.values_list('pk', flat=True))
+    run.total = len(product_ids) + len(competitor_ids)
+    run.save(update_fields=['total', 'updated_at'])
+
+    def set_phase(phase):
+        run.phase = phase
+        run.save(update_fields=['phase', 'updated_at'])
+
+    try:
+        set_phase('reset')
+        _ai_post('/ingest/reset', {'confirm': 'RESET'}, user, timeout=120)
+        set_phase('knowledge')
+        _ai_post('/ingest/knowledge', {}, user, timeout=RESET_KNOWLEDGE_TIMEOUT)
+    except Exception as e:
+        logger.warning('Geller AI reset failed in phase %s: %s', run.phase, e)
+        _record_error(run, f'{run.phase}: {e}')
+        run.phase = 'failed'
+        run.done = True
+        run.save(update_fields=['errors', 'phase', 'done', 'updated_at'])
+        return
+
+    def sync_each(ids, load, sync, label):
+        for item_id in ids:
+            try:
+                sync(load(item_id), user, True, timeout=RESET_ITEM_TIMEOUT)
+                run.succeeded += 1
+            except Exception as e:
+                run.failed += 1
+                _record_error(run, f'{label} {item_id}: {e}')
+                logger.warning('Geller AI reset: %s %s failed: %s', label, item_id, e)
+            run.processed += 1
+            run.save(update_fields=['processed', 'succeeded', 'failed', 'errors', 'updated_at'])
+
+    set_phase('products')
+    sync_each(product_ids, lambda pk: Product.objects.get(pk=pk),
+              _sync_product_to_geller_ai, 'product')
+    set_phase('competitors')
+    sync_each(competitor_ids, lambda pk: competitors.get(pk=pk),
+              sync_competitor_to_geller_ai, 'competitor')
+
+    run.phase = 'done'
+    run.done = True
+    run.save(update_fields=['phase', 'done', 'updated_at'])
+
+
+@staff_api
+def reset_geller_ai(request):
+    """Start "Reset Geller AI": erase the AI index and load everything again.
+
+    The body must have ``confirm: "RESET"``. A second reset is refused while
+    a run is in progress and not stale. Returns a run id. The admin app polls
+    sync_all_products_status with it.
+    """
+    if request.method != 'POST':
+        return _sync_error('POST required', 405)
+    if form_data(request).get('confirm') != 'RESET':
+        return _sync_error('Send confirm: "RESET" to reset Geller AI.', 400)
+
+    fresh = timezone.now() - RESET_STALE_AFTER
+    busy = GellerAISyncRun.objects.filter(done=False, updated_at__gte=fresh).first()
+    if busy:
+        return JsonResponse({
+            'ok': False, 'run_id': str(busy.pk),
+            'error': 'A Geller AI sync is in progress.',
+            'detail': 'A Geller AI sync is in progress.',
+        }, status=409)
+
+    run = GellerAISyncRun.objects.create(
+        started_by=request.user, kind=GellerAISyncRun.RESET, include_pdfs=True, phase='starting')
+    threading.Thread(target=_run_reset, args=(run.pk, request.user.pk), daemon=True).start()
+    return JsonResponse({'ok': True, 'run_id': str(run.pk)})

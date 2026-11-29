@@ -65,7 +65,7 @@ def competitor_documents(product):
     return documents, warnings
 
 
-def sync_competitor_to_geller_ai(product, user, include_pdfs):
+def sync_competitor_to_geller_ai(product, user, include_pdfs, timeout=None):
     """Send one competitor product to the AI. Returns the AI JSON response.
 
     Raises requests.Timeout or requests.RequestException on failure. The
@@ -81,7 +81,7 @@ def sync_competitor_to_geller_ai(product, user, include_pdfs):
         f'{settings.GELLER_AI_ENDPOINT}/ingest/competitor/{product.pk}',
         json=payload,
         headers={'Authorization': f'Token {token.key}'},
-        timeout=settings.GELLER_AI_SYNC_TIMEOUT,
+        timeout=timeout or settings.GELLER_AI_SYNC_TIMEOUT,
     )
     response.raise_for_status()
     data = response.json()
