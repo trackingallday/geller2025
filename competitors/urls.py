@@ -19,4 +19,7 @@ urlpatterns = [
     path('api/documents/<int:document_id>/download/', staff.document_download,
          name='document_download'),
     path('api/brands/<int:brand_id>/', staff.brand_detail, name='brand_detail'),
+    # One-time move of the non-Geller products (2026-11-29).
+    path('api/move-products/', staff.move_products, name='move_products'),
+    path('api/move-products/backup/', staff.move_products_backup, name='move_products_backup'),
 ]

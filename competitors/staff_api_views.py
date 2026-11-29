@@ -5,20 +5,24 @@ through these views. The importer uses its own views in ``views.py``.
 
 Every view needs a staff token or a staff session (``@staff_api``).
 """
+import json
 import logging
 import os
+import tempfile
 
 import requests
 from django import forms
 from django.db.models import Count, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
 from chemsapp.staff_api import (
     error, form_data, form_errors_response, json_body, ok, search_q, staff_api)
 from chemsapp.views import downscale_image
 
+from . import move_products as mover
 from .ai_sync import sync_competitor_to_geller_ai
 from .models import CompetitorBrand, CompetitorDocument, CompetitorProduct
 
@@ -415,3 +419,34 @@ def product_sync_geller_ai(request, product_id):
         logger.warning('Geller AI sync failed for competitor product %s: %s', product.pk, e)
         return error('Could not reach Geller AI.', status=502)
     return ok(data)
+
+
+@staff_api
+@require_http_methods(['GET', 'POST'])
+def move_products(request):
+    """Move the non-Geller products to the competitor products (see move_products.py).
+
+    GET gives the plan and changes nothing. POST needs ``confirm: "MOVE"``.
+    Download the backup (``move_products_backup``) before the POST.
+    """
+    if request.method == 'GET':
+        return ok(mover.plan())
+    if json_body(request).get('confirm') != mover.CONFIRM_WORD:
+        return error(f'Send confirm: "{mover.CONFIRM_WORD}" to move the products.', 400)
+    return ok(mover.apply_move())
+
+
+@staff_api
+@require_http_methods(['GET'])
+def move_products_backup(request):
+    """A zip of the rows and files that the move changes or deletes."""
+    tmp = tempfile.TemporaryFile()
+    summary = mover.build_backup(tmp)
+    tmp.seek(0)
+    stamp = timezone.now().strftime('%Y%m%d-%H%M%S')
+    response = FileResponse(tmp, as_attachment=True, filename=f'products-backup-{stamp}.zip',
+                            content_type='application/zip')
+    response['X-Backup-Summary'] = json.dumps({k: v for k, v in summary.items()
+                                               if k != 'missing_files'}
+                                              | {'missing_files': len(summary['missing_files'])})
+    return response
