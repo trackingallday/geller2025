@@ -256,7 +256,7 @@ class Report(MyBaseModel):
     # Report metadata
     compliance_manager = models.ForeignKey('ComplianceManager', on_delete=models.SET_NULL, blank=True, null=True, related_name='reports', help_text="Select a compliance manager from the customer's list")
     store_compliance_manager = models.CharField(max_length=255, blank=True, null=True, help_text="Manual entry for compliance manager name (used if no compliance manager is selected)")
-    inspection_date = models.DateField(default=timezone.now)
+    inspection_date = models.DateField(default=timezone.localdate)
     prepared_by = models.ForeignKey(User, on_delete=models.CASCADE, related_name='reports_prepared')
     
     # Status tracking

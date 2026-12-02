@@ -6,6 +6,9 @@ from .models import (
     Report, Answer, AnswerAttachment, ComplianceManager, Prospect, QUESTION_TYPES
 )
 import base64
+from datetime import timezone as dt_timezone
+
+from django.utils import timezone
 import io
 import uuid
 import os
@@ -334,6 +337,20 @@ class ReportSubmissionSerializer(serializers.ModelSerializer):
                 return existing
 
         return Prospect.objects.create(created_by=created_by, **prospect_data)
+
+    def validate_inspection_date(self, value):
+        """Change today's UTC date to today's NZ date.
+
+        The mobile app sends `new Date().toISOString()` as the date. That is
+        the UTC date, which is one day early until 12 pm NZST (1 pm NZDT).
+        Old app builds stay in use, so the server corrects the date here.
+        A date that is not today's UTC date was set on purpose. Keep it.
+        """
+        utc_today = timezone.now().astimezone(dt_timezone.utc).date()
+        nz_today = timezone.localdate()
+        if value == utc_today and utc_today != nz_today:
+            return nz_today
+        return value
 
     def create(self, validated_data):
         """Create report with all answers"""

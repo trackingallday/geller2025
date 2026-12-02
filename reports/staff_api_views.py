@@ -319,6 +319,9 @@ def download_pdf(request, report_id):
     report = get_object_or_404(Report, pk=report_id)
     if not report.pdf_file:
         raise Http404('This report has no PDF yet.')
+    if report.pdf_needs_regeneration:
+        # The stored file is out of date (for example, after a date fix).
+        report.generate_pdf()
 
     return FileResponse(
         report.pdf_file.open('rb'),

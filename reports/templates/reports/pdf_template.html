@@ -102,7 +102,7 @@
             </tr>
             <tr>
                 <td class="label">Inspection Date</td>
-                <td class="value">{{ report.inspection_date|date:"d.m.Y" }} {{ generated_at|date:"H:i" }} NZST</td>
+                <td class="value">{{ report.inspection_date|date:"d.m.Y" }} {{ generated_at|date:"H:i T" }}</td>
             </tr>
             <tr>
                 <td class="label">Ultimo Report Prepared By:</td>
@@ -218,7 +218,7 @@
                             {% endif %}
                             <div class="signature-info">
                                 {{ report.prepared_by.get_full_name|default:report.prepared_by.username }}<br>
-                                {{ generated_at|date:"d.m.Y H:i" }} NZST
+                                {{ generated_at|date:"d.m.Y H:i T" }}
                             </div>
                         </div>
                     {% endif %}
@@ -272,12 +272,12 @@
                 {% if report.customer %}
                     <div class="signature-info" style="margin-top: 20px;">
                         {{ report.customer.businessName }}<br>
-                        {{ report.submitted_at|date:"d.m.Y H:i" }} NZST
+                        {{ report.submitted_at|date:"d.m.Y H:i T" }}
                     </div>
                 {% elif report.prospect %}
                     <div class="signature-info" style="margin-top: 20px;">
                         {{ report.prospect.business_name }}<br>
-                        {{ report.submitted_at|date:"d.m.Y H:i" }} NZST
+                        {{ report.submitted_at|date:"d.m.Y H:i T" }}
                     </div>
                 {% endif %}
             </div>
@@ -288,7 +288,7 @@
                 <div style="font-weight: bold; margin-top: 10px;">Sign</div>
                 <div class="signature-info" style="margin-top: 20px;">
                     {{ report.prepared_by.get_full_name|default:report.prepared_by.username }}<br>
-                    {{ generated_at|date:"d.m.Y H:i" }} NZST
+                    {{ generated_at|date:"d.m.Y H:i T" }}
                 </div>
             </div>
         </div>
